@@ -1120,14 +1120,23 @@ func (a *App) SaveTransferSettings(settings beamsync.TransferSettings) string {
 	return "ok"
 }
 
-// ApproveTransfer approves a pending transfer request by its ID.
+// ApproveTransfer is retained for API compatibility with the frontend.
+//
+// Ask First no longer blocks a transfer on a user click — the receiver
+// approves immediately and logs the request — so there is nothing left to
+// approve. The call is a safe no-op that drops any stale pending transfer
+// for the given id. The frontend no longer invokes it.
 func (a *App) ApproveTransfer(id string) {
 	if srv := a.receiverServer(); srv != nil {
 		srv.RespondToTransfer(id, true)
 	}
 }
 
-// RejectTransfer rejects a pending transfer request by its ID.
+// RejectTransfer is retained for API compatibility with the frontend.
+//
+// Ask First no longer blocks a transfer on a user click, so there is nothing
+// left to reject. The call is a safe no-op that drops any stale pending
+// transfer for the given id. The frontend no longer invokes it.
 func (a *App) RejectTransfer(id string) {
 	if srv := a.receiverServer(); srv != nil {
 		srv.RespondToTransfer(id, false)

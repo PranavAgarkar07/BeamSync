@@ -12,8 +12,6 @@
     SetSavePath,
     GetTransferSettings,
     SaveTransferSettings,
-    ApproveTransfer,
-    RejectTransfer,
     EventsOn,
     EventsOffAll,
     BrowserOpenURL,
@@ -41,7 +39,6 @@
     formatDuration,
     formatSize,
     fileIcon,
-    isValidIPv4,
     normalizeTransferStats,
   } from "./lib/utils.js";
   import QRCode from "qrcode";
@@ -58,6 +55,7 @@
   } from "./design-system/index.js";
   import ReceiveView from "./views/ReceiveView.svelte";
   import SendView from "./views/SendView.svelte";
+  import SettingsView from "./views/SettingsView.svelte";
 
   // Logo asset
   import logoImg from "./assets/images/icon.png";
@@ -132,13 +130,7 @@
     blockedDevices: [],
   };
   let settingsDirty = false;
-  let transferRequest = null;
-  let rememberDevice = false;
-  let newBlockedExt = "";
-  let newTrustedIP = "";
-  let newTrustedName = "";
-  let newBlockedIP = "";
-  let newBlockedName = "";
+    let transferRequest = null;
 
   // ── Sound toggle ────────────────────────────────────────────────────────
   let soundEnabled = localStorage.getItem("beamsync_sound") !== "false";
@@ -336,7 +328,7 @@
         const record = JSON.parse(dataStr);
         transferHistory = [record, ...transferHistory.filter((item) => item.id !== record.id)].slice(0, 20);
         const verb = record.direction === "send" ? "Sent" : "Received";
-        const status = record.status === "failed" ? "failed" : "completed";
+        const status = record.status === "failed" ? "failed" : record.status === "pending" ? "pending" : "completed";
         if (record.direction === "send") {
           transferSpeeds = { ...transferSpeeds, send: "Idle" };
           if (activeSpeedDirection === "send") activeSpeedDirection = "";
@@ -697,96 +689,6 @@
     toast("Settings saved", "success");
   }
 
-  function addBlockedExt() {
-    let ext = newBlockedExt.trim().toLowerCase();
-    if (!ext) return;
-    if (!ext.startsWith(".")) ext = "." + ext;
-    if (!settings.blockedExtensions.includes(ext)) {
-      settings.blockedExtensions = [...settings.blockedExtensions, ext];
-      settingsDirty = true;
-    }
-    newBlockedExt = "";
-  }
-
-  function removeBlockedExt(ext) {
-    settings.blockedExtensions = settings.blockedExtensions.filter(e => e !== ext);
-    settingsDirty = true;
-  }
-
-  function upsertDevice(listName, ip, friendlyName) {
-    const trimmedIP = ip.trim();
-    const trimmedName = friendlyName.trim() || trimmedIP;
-    if (!trimmedIP) return false;
-    if (!isValidIPv4(trimmedIP)) {
-      toast("Enter a valid IPv4 address", "error");
-      return false;
-    }
-    if (settings[listName].length >= 50) {
-      toast("Device list limit reached", "warn");
-      return false;
-    }
-    if (settings[listName].find((device) => device.ip === trimmedIP)) {
-      toast("Device already exists", "warn");
-      return false;
-    }
-    settings[listName] = [...settings[listName], { ip: trimmedIP, friendlyName: trimmedName }];
-    settingsDirty = true;
-    return true;
-  }
-
-  function updateDeviceName(listName, ip, friendlyName) {
-    settings[listName] = settings[listName].map((device) =>
-      device.ip === ip ? { ...device, friendlyName: friendlyName.trim() || ip } : device
-    );
-    settingsDirty = true;
-  }
-
-  function addTrustedDevice() {
-    if (upsertDevice("trustedDevices", newTrustedIP, newTrustedName)) {
-      newTrustedIP = "";
-      newTrustedName = "";
-    }
-  }
-
-  function removeTrustedDevice(ip) {
-    settings.trustedDevices = settings.trustedDevices.filter(d => d.ip !== ip);
-    settingsDirty = true;
-  }
-
-  function addBlockedDevice() {
-    if (upsertDevice("blockedDevices", newBlockedIP, newBlockedName)) {
-      newBlockedIP = "";
-      newBlockedName = "";
-    }
-  }
-
-  function removeBlockedDevice(ip) {
-    settings.blockedDevices = settings.blockedDevices.filter(d => d.ip !== ip);
-    settingsDirty = true;
-  }
-
-  function handleConsent(approve) {
-    if (!transferRequest) return;
-    playSound("click");
-    if (approve) {
-      ApproveTransfer(transferRequest.id);
-      if (rememberDevice) {
-        settings.trustedDevices = [...settings.trustedDevices, { ip: transferRequest.senderIP, friendlyName: transferRequest.senderName }];
-        // @ts-ignore - Wails generated models expect class instance, runtime accepts plain object
-        SaveTransferSettings(settings);
-      }
-    } else {
-      RejectTransfer(transferRequest.id);
-      if (rememberDevice) {
-        settings.blockedDevices = [...settings.blockedDevices, { ip: transferRequest.senderIP, friendlyName: transferRequest.senderName }];
-        // @ts-ignore - Wails generated models expect class instance, runtime accepts plain object
-        SaveTransferSettings(settings);
-      }
-    }
-    transferRequest = null;
-    rememberDevice = false;
-  }
-
   // Drag & drop
   function handleDragEnter(e) {
     e.preventDefault();
@@ -863,40 +765,11 @@
   on:drop={handleDrop}
 />
 
-{#if transferRequest}
-  <div class="nb-card" style="position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 10000; width: 440px; padding: 2.5rem; border: 4px solid var(--nb-border-color); background: var(--nb-surface);">
-    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 1.5rem;">
-      <h2 style="margin: 0; font-size: 1.5rem; font-weight: bold; letter-spacing: -0.01em;">Incoming Transfer</h2>
-      <span class="nb-badge nb-badge--primary" style="font-size: 0.75rem; padding: 0.25rem 0.6rem; animation: nb-pulse 2s infinite;">PENDING</span>
-    </div>
-
-    <div style="background: var(--nb-bg); border: 2px solid var(--nb-border-color); padding: 1.25rem; margin-bottom: 1.5rem;">
-      <div style="display: flex; justify-content: space-between; margin-bottom: 0.75rem; border-bottom: 2px dashed var(--nb-border-color); padding-bottom: 0.75rem;">
-        <span style="color: var(--nb-text-muted); font-weight: 600;">From Device</span>
-        <strong style="font-size: 1rem;">{transferRequest.senderName || transferRequest.senderIP}</strong>
-      </div>
-      <div style="display: flex; justify-content: space-between; margin-bottom: 0.75rem; border-bottom: 2px dashed var(--nb-border-color); padding-bottom: 0.75rem;">
-        <span style="color: var(--nb-text-muted); font-weight: 600;">File Name</span>
-        <strong style="font-size: 1rem; word-break: break-all; max-width: 65%; text-align: right;">{transferRequest.filename}</strong>
-      </div>
-      <div style="display: flex; justify-content: space-between;">
-        <span style="color: var(--nb-text-muted); font-weight: 600;">File Size</span>
-        <strong style="font-size: 1rem;">{transferRequest.sizeMB}</strong>
-      </div>
-    </div>
-
-    <label style="display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1.75rem; cursor: pointer; font-size: 1rem; font-weight: 600;">
-      <input type="checkbox" bind:checked={rememberDevice} style="width: 20px; height: 20px; accent-color: var(--nb-primary); border: 2px solid var(--nb-border-color);">
-      Always accept transfers from this device
-    </label>
-
-    <div style="display: flex; gap: 1.5rem;">
-      <button class="nb-btn nb-btn--danger" style="flex: 1; padding: 0.75rem; font-size: 1rem;" on:click={() => handleConsent(false)}>Decline</button>
-      <button class="nb-btn nb-btn--primary" style="flex: 1; padding: 0.75rem; font-size: 1rem;" on:click={() => handleConsent(true)}>Accept Transfer</button>
-    </div>
-  </div>
-  <div style="position: fixed; inset: 0; background: rgba(0, 0, 0, 0.7); z-index: 9999;"></div>
-{/if}
+  <!-- Incoming transfer requests are now approved immediately by the
+       receiver (Ask First = one-shot approval, no modal). The
+       `transfer_request` event still arrives and is logged in the
+       activity panel; `transferRequest` holds the latest request for
+       that log entry only. -->
 
 {#if showSplash}
   <SplashScreen on:done={() => (showSplash = false)} />
@@ -1003,137 +876,23 @@
           on:copyUrl={copySenderUrl}
         />
       {:else if mode === "SETTINGS"}
-        <div class="mode-wrapper" in:fly={{ y: 15, duration: 250 }}>
-          <div class="nb-card" style="padding: 2rem;">
-            <h2 style="margin-top: 0;">Transfer Settings</h2>
-
-            <div style="margin-bottom: 2rem;">
-              <h3 style="display:flex; align-items:center; gap:0.5rem;">Appearance <span class="nb-badge" style="font-size:0.65rem;">{theme === 'dark' ? '🌙 DARK' : '☀️ LIGHT'}</span></h3>
-              <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; border: 2px solid var(--nb-border-color); background: var(--nb-bg); padding: 1rem;">
-                <span style="font-weight:700; font-family: var(--nb-font-display); font-size:0.85rem; letter-spacing:0.04em; text-transform:uppercase;">Theme</span>
-                <div role="group" aria-label="Theme switcher" style="display:flex; border:3px solid var(--nb-border-color); box-shadow:4px 4px 0 var(--nb-border-color); overflow:hidden;">
-                  <button
-                    class="theme-opt"
-                    aria-pressed={theme === 'light'}
-                    on:click={() => applyTheme('light')}
-                    style="padding:0.6rem 1.4rem; font-family:var(--nb-font-display); font-weight:800; font-size:0.85rem; letter-spacing:0.04em; text-transform:uppercase; border:none; border-right:3px solid var(--nb-border-color); cursor:pointer; background:{theme === 'light' ? 'var(--nb-primary)' : 'var(--nb-surface)'}; color:{theme === 'light' ? '#fff' : 'var(--nb-text)'}; transition: background 120ms ease;"
-                  >☀️ LIGHT</button>
-                  <button
-                    class="theme-opt"
-                    aria-pressed={theme === 'dark'}
-                    on:click={() => applyTheme('dark')}
-                    style="padding:0.6rem 1.4rem; font-family:var(--nb-font-display); font-weight:800; font-size:0.85rem; letter-spacing:0.04em; text-transform:uppercase; border:none; cursor:pointer; background:{theme === 'dark' ? 'var(--nb-primary)' : 'var(--nb-surface)'}; color:{theme === 'dark' ? '#fff' : 'var(--nb-text)'}; transition: background 120ms ease;"
-                  >🌙 DARK</button>
-                </div>
-                <button class="nb-btn nb-btn--ghost" style="margin-left:auto; padding:0.4rem 0.8rem; font-size:0.8rem;" on:click={toggleTheme} aria-label="Toggle theme">TOGGLE</button>
-                <span style="font-size:0.75rem; color:var(--nb-text-muted); font-family:var(--nb-font-mono);">Stored in localStorage</span>
-              </div>
-            </div>
-
-            <div style="margin-bottom: 2rem;">
-              <h3>Save Location</h3>
-              <div style="display: flex; gap: 0.5rem; align-items: center; border: 2px solid var(--nb-border-color); padding: 0.5rem; background: var(--nb-bg);">
-                <span class="nb-badge" style="background: var(--nb-border-color); color: var(--nb-surface);">Path</span>
-                <span style="flex: 1; word-break: break-all; font-family: monospace;">{savePath || "Default"}</span>
-                <button class="nb-btn nb-btn--ghost nb-btn--sm" on:click={changeSavePath} style="padding: 0.25rem 0.5rem;">CHANGE</button>
-              </div>
-              <p style="color: var(--nb-text-muted); font-size: 0.8rem; margin-top: 0.5rem;">Changing the save location will temporarily restart the receiver.</p>
-            </div>
-
-            <div style="margin-bottom: 2rem;">
-              <h3>Transfer Mode</h3>
-              {#each [{v: "ask_first", l: "Ask First"}, {v: "accept_all", l: "Accept All"}, {v: "trusted_only", l: "Trusted Only"}, {v: "block_all", l: "Block All"}] as opt}
-                <label style="display: block; margin: 0.5rem 0;">
-                  <input type="radio" bind:group={settings.mode} value={opt.v} on:change={() => settingsDirty = true}> {opt.l}
-                </label>
-              {/each}
-            </div>
-
-            <div style="margin-bottom: 2rem;">
-              <h3>Devices</h3>
-              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem;">
-                <section style="border: 2px solid var(--nb-border-color); background: var(--nb-bg); padding: 1rem;">
-                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 0.75rem;">
-                    <h4 style="margin: 0;">Trusted Devices</h4>
-                    <span class="nb-badge">{settings.trustedDevices.length}/50</span>
-                  </div>
-                  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 0.5rem; margin-bottom: 0.75rem;">
-                    <input class="nb-input" bind:value={newTrustedIP} placeholder="192.168.1.42">
-                    <input class="nb-input" bind:value={newTrustedName} placeholder="Phone">
-                    <button class="nb-btn nb-btn--secondary nb-btn--sm" on:click={addTrustedDevice}>ADD</button>
-                  </div>
-                  {#if settings.trustedDevices.length === 0}
-                    <p style="margin: 0; color: var(--nb-text-muted); font-size: 0.85rem;">No trusted devices yet. Devices you approve can appear here.</p>
-                  {:else}
-                    <div style="display: grid; gap: 0.5rem;">
-                      {#each settings.trustedDevices as device}
-                        <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; border: 2px solid var(--nb-border-color); background: var(--nb-surface); padding: 0.75rem;">
-                          <div style="min-width: 0;">
-                            <input class="nb-input" value={device.friendlyName || device.ip} on:change={(e) => updateDeviceName("trustedDevices", device.ip, e.currentTarget.value)} style="width: 100%; margin-bottom: 0.4rem;">
-                            <div style="font-family: monospace; color: var(--nb-text-muted); font-size: 0.8rem;">{device.ip}</div>
-                          </div>
-                          <button class="nb-btn nb-btn--ghost nb-btn--sm" on:click={() => removeTrustedDevice(device.ip)}>REMOVE</button>
-                        </div>
-                      {/each}
-                    </div>
-                  {/if}
-                </section>
-
-                <section style="border: 2px solid var(--nb-border-color); background: var(--nb-bg); padding: 1rem;">
-                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 0.75rem;">
-                    <h4 style="margin: 0;">Blocked Devices</h4>
-                    <span class="nb-badge">{settings.blockedDevices.length}/50</span>
-                  </div>
-                  <div style="display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 0.5rem; margin-bottom: 0.75rem;">
-                    <input class="nb-input" bind:value={newBlockedIP} placeholder="192.168.1.99">
-                    <input class="nb-input" bind:value={newBlockedName} placeholder="Unknown laptop">
-                    <button class="nb-btn nb-btn--secondary nb-btn--sm" on:click={addBlockedDevice}>ADD</button>
-                  </div>
-                  {#if settings.blockedDevices.length === 0}
-                    <p style="margin: 0; color: var(--nb-text-muted); font-size: 0.85rem;">No blocked devices yet. Rejected devices can be added here.</p>
-                  {:else}
-                    <div style="display: grid; gap: 0.5rem;">
-                      {#each settings.blockedDevices as device}
-                        <div style="display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; border: 2px solid var(--nb-border-color); background: var(--nb-surface); padding: 0.75rem;">
-                          <div style="min-width: 0;">
-                            <input class="nb-input" value={device.friendlyName || device.ip} on:change={(e) => updateDeviceName("blockedDevices", device.ip, e.currentTarget.value)} style="width: 100%; margin-bottom: 0.4rem;">
-                            <div style="font-family: monospace; color: var(--nb-text-muted); font-size: 0.8rem;">{device.ip}</div>
-                          </div>
-                          <button class="nb-btn nb-btn--ghost nb-btn--sm" on:click={() => removeBlockedDevice(device.ip)}>REMOVE</button>
-                        </div>
-                      {/each}
-                    </div>
-                  {/if}
-                </section>
-              </div>
-            </div>
-
-            <div style="margin-bottom: 2rem;">
-              <h3>Blocked Extensions</h3>
-              <div style="display: flex; gap: 0.75rem;">
-                <input class="nb-input" bind:value={newBlockedExt} placeholder=".exe" style="flex: 1;">
-                <button class="nb-btn nb-btn--secondary" on:click={addBlockedExt}>ADD</button>
-              </div>
-              <div style="margin-top: 0.5rem;">
-                {#each settings.blockedExtensions as ext}
-                  <span class="nb-badge" role="button" tabindex="0" on:click={() => removeBlockedExt(ext)} on:keydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); removeBlockedExt(ext); } }} style="cursor: pointer;">{ext} ✕</span>
-                {/each}
-              </div>
-            </div>
-
-            <div style="margin-bottom: 2rem;">
-              <h3>Application Sounds</h3>
-              <label style="display: flex; gap: 0.75rem; align-items: center; margin-bottom: 1.75rem; cursor: pointer; font-size: 1rem; font-weight: 600;">
-                <input type="checkbox" bind:checked={soundEnabled} on:change={() => { localStorage.setItem("beamsync_sound", soundEnabled.toString()); playSound("click"); }} style="width: 20px; height: 20px; accent-color: var(--nb-primary); border: 2px solid var(--nb-border-color);">
-                Enable application sound effects
-              </label>
-            </div>
-
-            {#if settingsDirty}
-              <button class="nb-btn nb-btn--primary" on:click={saveSettings}>SAVE SETTINGS</button>
-            {/if}
-          </div>
-        </div>
+        <SettingsView
+          {settings}
+          {theme}
+          {soundEnabled}
+          {savePath}
+          {toast}
+          bind:dirty={settingsDirty}
+          on:changeTheme={({ detail }) => applyTheme(detail.theme)}
+          on:toggleTheme={toggleTheme}
+          on:changeSavePath={changeSavePath}
+          on:saveSettings={saveSettings}
+          on:toggleSound={({ detail }) => {
+            soundEnabled = detail.enabled;
+            localStorage.setItem("beamsync_sound", soundEnabled.toString());
+            playSound("click");
+          }}
+        />
       {:else if mode === "ABOUT"}
         <div class="mode-wrapper about-layout" in:fly={{ y: 15, duration: 250 }}>
           <div class="about-card">

@@ -14,7 +14,12 @@ import (
 	"time"
 )
 
-// PendingTransfer holds a blocked transfer awaiting user approval.
+// PendingTransfer holds metadata about a transfer request that was logged
+// for the activity panel. The `approved` channel is gone: Ask First no longer
+// blocks the sender's HTTP connection on a user click, so there is nothing to
+// await. The struct is still emitted to the desktop as `transfer_request`
+// (the UI logs it) and retained in `pendingTransfers` only for the lifetime
+// of the request so a late RespondToTransfer call is a safe no-op.
 type PendingTransfer struct {
 	ID         string `json:"id"`
 	Filename   string `json:"filename"`
@@ -23,7 +28,6 @@ type PendingTransfer struct {
 	MimeType   string `json:"mimeType"`
 	SenderIP   string `json:"senderIP"`
 	SenderName string `json:"senderName"`
-	approved   chan bool
 }
 
 //go:embed ui/*.html ui/*.png
@@ -113,15 +117,14 @@ type HTTPServer struct {
 }
 
 func (s *HTTPServer) RespondToTransfer(id string, approved bool) {
+	// Kept for API compatibility with the desktop shell. Ask First no longer
+	// blocks on a user click, so there is nothing to signal; the call is a
+	// safe no-op that just drops a stale pending transfer if one is still
+	// registered. The `approved` argument is accepted and ignored.
 	s.pendingMu.Lock()
-	pt, ok := s.pendingTransfers[id]
-	if ok {
-		delete(s.pendingTransfers, id)
-	}
+	delete(s.pendingTransfers, id)
 	s.pendingMu.Unlock()
-	if ok {
-		pt.approved <- approved
-	}
+	_ = approved
 }
 
 // Settings returns a snapshot of the current transfer settings.
@@ -397,7 +400,6 @@ func StartServerE(uploadDir string, startPort int, settings TransferSettings, ca
 			MimeType:   req.MimeType,
 			SenderIP:   senderIP,
 			SenderName: senderName,
-			approved:   make(chan bool, 1),
 		}
 
 		httpServer.pendingMu.Lock()
@@ -407,21 +409,27 @@ func StartServerE(uploadDir string, startPort int, settings TransferSettings, ca
 		evtData, _ := json.Marshal(pt)
 		emit("transfer_request", string(evtData))
 
-		select {
-		case approved := <-pt.approved:
-			if approved {
-				w.WriteHeader(http.StatusOK)
-				w.Write([]byte("approved")) //nolint:errcheck,gosec
-			} else {
-				http.Error(w, "403 Forbidden: transfer rejected by user", http.StatusForbidden)
-			}
-		case <-time.After(60 * time.Second):
-			httpServer.pendingMu.Lock()
-			delete(httpServer.pendingTransfers, id)
-			httpServer.pendingMu.Unlock()
-			emit("transfer_request_timeout", id)
-			http.Error(w, "408 Request Timeout: no response from user", http.StatusRequestTimeout)
-		}
+		// Ask First is a one-shot approval: the sender's HTTP connection is
+		// answered immediately so the transfer can start without a 60 s
+		// hang, and the request is logged for the activity panel. The
+		// approval modal is removed entirely — there is no longer a
+		// PendingTransfer awaiting a user click.
+		logTransfer(httpServer.history, emit, TransferRecord{
+			Filename:  req.Filename,
+			Direction: TransferDirectionReceive,
+			Status:    TransferStatusPending,
+			SizeBytes: req.SizeBytes,
+			SenderIP:  senderIP,
+			SenderName: senderName,
+			StartedAt: time.Now(),
+		})
+
+		httpServer.pendingMu.Lock()
+		delete(httpServer.pendingTransfers, id)
+		httpServer.pendingMu.Unlock()
+
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("approved")) //nolint:errcheck,gosec
 	})))
 
 	mux.HandleFunc("/upload", rateLimitMiddleware(httpServer.uploadLimiter, httpServer.currentSettings, tokenMiddlewareAny(tokens, []tokenScope{tokenScopeSession, tokenScopeBootstrap}, false, httpServer.handleUpload)))

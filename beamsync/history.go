@@ -14,6 +14,7 @@ const (
 
 	TransferStatusCompleted = "completed"
 	TransferStatusFailed    = "failed"
+	TransferStatusPending   = "pending"
 )
 
 // TransferRecord captures one file transfer attempt for the current app session.
@@ -23,6 +24,8 @@ type TransferRecord struct {
 	Direction      string    `json:"direction"`
 	Status         string    `json:"status"`
 	SizeBytes      int64     `json:"sizeBytes"`
+	SenderIP       string    `json:"senderIP,omitempty"`
+	SenderName     string    `json:"senderName,omitempty"`
 	StartedAt      time.Time `json:"startedAt"`
 	CompletedAt    time.Time `json:"completedAt"`
 	DurationMillis int64     `json:"durationMillis"`

@@ -260,8 +260,10 @@ type PendingTransfer struct {
 
 **Recommendation: `events.go`** (ROADMAP 4.1 lists it there). Rationale: the type exists to
 carry a `transfer_request` event to the desktop and its `approved chan bool` is the approval
-handshake — it is the event-flow's payload type, and the `transfer_request` /
-`transfer_request_timeout` emits live in the same file.
+handshake — it is the event-flow's payload type, and the `transfer_request` emit
+live in the same file. (Ask First is now a one-shot approval: the receiver
+approves immediately, logs the request, and the 60 s timeout /
+`transfer_request_timeout` emit were removed.)
 **Alternative (also allowed by CONTEXT):** leave it in `server.go` next to
 `HTTPServer.pendingTransfers map[string]*PendingTransfer` (`server.go:306`) and
 `RespondToTransfer` (`server.go:325-335`) — its only three consumers.

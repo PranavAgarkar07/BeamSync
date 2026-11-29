@@ -7,7 +7,7 @@ type TransferMode string
 
 const (
 	TransferModeAcceptAll   TransferMode = "accept_all"   // auto-accept everything
-	TransferModeAskFirst    TransferMode = "ask_first"    // show prompt for every transfer
+	TransferModeAskFirst    TransferMode = "ask_first"    // approve immediately; log the request for the activity panel
 	TransferModeTrustedOnly TransferMode = "trusted_only" // auto-accept from approved IPs only
 	TransferModeBlockAll    TransferMode = "block_all"    // reject all incoming transfers
 )

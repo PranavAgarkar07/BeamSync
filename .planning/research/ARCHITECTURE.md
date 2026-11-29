@@ -364,7 +364,6 @@ const (
     EventSenderStarted      = "sender_started"
     EventSenderFiles        = "sender_files"
     EventUpdateAvailable    = "update_available"
-    EventTransferTimeout    = "transfer_request_timeout"
 )
 ```
 
