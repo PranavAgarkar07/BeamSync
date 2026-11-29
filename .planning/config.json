@@ -10,7 +10,8 @@
     "verifier": true,
     "nyquist_validation": false,
     "auto_advance": true,
-    "_auto_chain_active": false
+    "_auto_chain_active": false,
+    "plan_review_convergence": true
   },
   "plan_review": {
     "source_grounding": false
@@ -40,6 +41,14 @@
         "enabled": false,
         "template": "- Product owner approval pending for {phase_name}."
       }
+    ]
+  },
+  "review": {
+    "models": {
+      "opencode": "freellmapi/smart"
+    },
+    "default_reviewers": [
+      "opencode"
     ]
   }
 }
