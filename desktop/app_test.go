@@ -276,6 +276,33 @@ func TestParseVersionFallsBackOnMalformedPayload(t *testing.T) {
 	}
 }
 
+// TestIsNewerVersion pins the update-banner comparison. The GitHub "latest"
+// release may be older than the running build (v3.0.0 while the newest
+// published tag is still v2.5.0), and the UI must not offer that downgrade.
+func TestIsNewerVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		current string
+		latest  string
+		want    bool
+	}{
+		{name: "newer major", current: "v2.5.0", latest: "v3.0.0", want: true},
+		{name: "newer minor", current: "v3.0.0", latest: "v3.1.0", want: true},
+		{name: "newer patch", current: "v3.0.0", latest: "v3.0.1", want: true},
+		{name: "older release is not an update", current: "v3.0.0", latest: "v2.5.0", want: false},
+		{name: "same release", current: "v3.0.0", latest: "v3.0.0", want: false},
+		{name: "empty latest", current: "v3.0.0", latest: "", want: false},
+		{name: "unparseable tag falls back to inequality", current: "v3.0.0", latest: "nightly", want: true},
+		{name: "unparseable equal tag is not newer", current: "nightly", latest: "nightly", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isNewerVersion(tc.current, tc.latest); got != tc.want {
+				t.Fatalf("isNewerVersion(%q, %q) = %v, want %v", tc.current, tc.latest, got, tc.want)
+			}
+		})
+	}
+}
+
 // TestMakeCallbackDeliversEventsToChannel pins the Wails event bridge: the
 // callback handed to the Go core must forward events onto the App's event
 // channel so processEvents can relay them to the frontend.

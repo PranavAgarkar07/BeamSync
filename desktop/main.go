@@ -2,38 +2,52 @@ package main
 
 import (
 	"embed"
+	"log"
 
-	wails "github.com/wailsapp/wails/v2"
-	"github.com/wailsapp/wails/v2/pkg/options"
-	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
-	// Create an instance of the app structure
 	app := NewApp()
 
-	// Create application with options
-	err := wails.Run(&options.App{
-		Title:  "BeamSync",
-		Width:  1024,
-		Height: 868,
-		AssetServer: &assetserver.Options{
-			Assets: assets,
+	wailsApp := application.New(application.Options{
+		Name:        "BeamSync",
+		Description: "Fast LAN file transfer between desktop and mobile",
+		Services: []application.Service{
+			application.NewService(app),
 		},
-		BackgroundColour: &options.RGBA{R: 27, G: 38, B: 54, A: 1},
-		OnStartup:        app.startup,
-		DragAndDrop: &options.DragAndDrop{
-			EnableFileDrop: true,
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
 		},
-		Bind: []interface{}{
-			app,
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
 
-	if err != nil {
-		println("Error:", err.Error())
+	// The service needs the application handle for events and dialogs. It is
+	// set before Run so ServiceStartup and every frontend call can use it.
+	app.setWailsApp(wailsApp)
+
+	window := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:            "BeamSync",
+		Width:            1024,
+		Height:           868,
+		BackgroundColour: application.NewRGB(27, 38, 54),
+		URL:              "/",
+		EnableFileDrop:   true,
+	})
+
+	// Wails v3 handles OS file drops in Go. Bridge them to the existing
+	// frontend drop flow, which expects absolute paths rather than File objects.
+	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
+		app.emitNativeFileDrop(event.Context().DroppedFiles())
+	})
+
+	if err := wailsApp.Run(); err != nil {
+		log.Fatal(err)
 	}
 }

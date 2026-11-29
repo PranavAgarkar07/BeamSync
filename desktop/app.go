@@ -14,11 +14,12 @@ import (
 	"path/filepath"
 	stdruntime "runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 //go:embed sounds/*.wav
@@ -41,17 +42,18 @@ type App struct {
 	eventsClosed chan struct{}
 	shutdownOnce sync.Once //nolint:unused // used in shutdown
 
-	// stateMu guards ctx, audio and version. Wails runs OnStartup on one
-	// goroutine while the frontend already calls GetVersion/PlaySound on
+	// stateMu guards appRef, ctx, audio and version. Wails runs ServiceStartup
+	// on one goroutine while the frontend already calls GetVersion/PlaySound on
 	// others, so these fields are written and read concurrently.
 	stateMu sync.RWMutex
+	appRef  *application.App
 	ctx     context.Context
 	audio   *audio.AudioEngine
 	version string
 
-	// serverMu guards serverApp, senderApp and lastSavePath. Wails v2
-	// dispatches every bound-method call on its own goroutine, so these are
-	// read and written concurrently by the UI and by background work.
+	// serverMu guards serverApp, senderApp and lastSavePath. Wails dispatches
+	// every bound-method call on its own goroutine, so these are read and
+	// written concurrently by the UI and by background work.
 	serverMu     sync.Mutex
 	serverApp    *beamsync.HTTPServer
 	senderApp    *beamsync.HTTPServer
@@ -98,6 +100,20 @@ func (a *App) setWailsContext(ctx context.Context) {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	a.ctx = ctx
+}
+
+// wailsApp returns the application handle, or nil before it is created.
+func (a *App) wailsApp() *application.App {
+	a.stateMu.RLock()
+	defer a.stateMu.RUnlock()
+	return a.appRef
+}
+
+// setWailsApp stores the application handle used for events and dialogs.
+func (a *App) setWailsApp(app *application.App) {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.appRef = app
 }
 
 // audioEngine returns the audio engine, or nil before startup.
@@ -390,6 +406,53 @@ func parseVersion(wailsJSON []byte) (string, error) {
 	return "v" + info.Info.ProductVersion, nil
 }
 
+// parseSemver parses a "vMAJOR.MINOR.PATCH" tag into its numeric components.
+// Pre-release and build suffixes are ignored because BeamSync only publishes
+// plain release tags.
+func parseSemver(v string) ([3]int, bool) {
+	var out [3]int
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, part := range parts {
+		n, err := strconv.Atoi(part)
+		if err != nil || n < 0 {
+			return out, false
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+// isNewerVersion reports whether latest is strictly newer than current.
+//
+// The update banner must not offer a downgrade: the GitHub "latest" release
+// can legitimately be older than the build being run (for example while a new
+// version is being prepared). When either tag is not a plain semver release,
+// it falls back to plain inequality so an unexpected tag format still
+// surfaces an update instead of hiding one.
+func isNewerVersion(current, latest string) bool {
+	if current == "" || latest == "" {
+		return false
+	}
+	cur, okCur := parseSemver(current)
+	lat, okLat := parseSemver(latest)
+	if !okCur || !okLat {
+		return latest != current
+	}
+	for i := range cur {
+		if lat[i] != cur[i] {
+			return lat[i] > cur[i]
+		}
+	}
+	return false
+}
+
 // initVersion reads the product version from the embedded wails.json and
 // stores it on the App. It is separate from startup so the version source can
 // be exercised without booting the whole runtime (goroutines, audio device,
@@ -402,8 +465,8 @@ func (a *App) initVersion() {
 	a.setVersion(version)
 }
 
-// startup is called when the app starts
-func (a *App) startup(ctx context.Context) {
+// ServiceStartup is called by Wails when the app starts.
+func (a *App) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	a.setWailsContext(ctx)
 
 	a.initVersion()
@@ -438,6 +501,16 @@ func (a *App) startup(ctx context.Context) {
 			}
 		}
 	}
+
+	return nil
+}
+
+// emitNativeFileDrop forwards OS file-drop paths to the frontend.
+func (a *App) emitNativeFileDrop(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	a.safeEmit("native_file_drop", paths)
 }
 
 // emitURLChanged publishes a refreshed share URL so the desktop can update its
@@ -559,24 +632,31 @@ func extractPortFromURL(raw string) string {
 	return ""
 }
 
-// safeEmit wraps Wails runtime.EventsEmit with panic recovery.
+// safeEmit wraps the Wails event bridge with panic recovery.
 func (a *App) safeEmit(eventName string, data interface{}) {
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Printf("⚠️ safeEmit panic for event '%s': %v\n", eventName, r)
 		}
 	}()
-	ctx := a.wailsContext()
-	if ctx == nil {
-		fmt.Printf("⚠️ safeEmit: Context is nil, cannot emit event '%s'\n", eventName)
+	app := a.wailsApp()
+	if app == nil {
+		fmt.Printf("⚠️ safeEmit: Application is nil, cannot emit event '%s'\n", eventName)
 		return
 	}
-	runtime.EventsEmit(ctx, eventName, data)
+	app.Event.Emit(eventName, data)
 	fmt.Printf("✅ Event emitted: %s\n", eventName)
 }
 
-// shutdown is called when the app is closing.
-func (a *App) shutdown(ctx context.Context) { //nolint:unused // wails lifecycle
+// ServiceShutdown is called by Wails when the app is closing.
+func (a *App) ServiceShutdown() error {
+	a.shutdown(context.Background())
+	return nil
+}
+
+// shutdown releases the servers and background goroutines. It is separate
+// from ServiceShutdown so tests can call it directly.
+func (a *App) shutdown(_ context.Context) {
 	a.shutdownOnce.Do(func() {
 		if a.receiverServer() != nil {
 			fmt.Println("🛑 Shutting down receiver server...")
@@ -646,10 +726,15 @@ func (a *App) GetSavePath() string {
 
 // SetSavePath opens a directory picker, persists the choice, restarts receiver, returns new URL.
 func (a *App) SetSavePath() string {
-	selection, err := runtime.OpenDirectoryDialog(a.wailsContext(), runtime.OpenDialogOptions{
-		Title:            "Choose Save Folder for Received Files",
-		DefaultDirectory: a.GetSavePath(),
-	})
+	wailsApp := a.wailsApp()
+	if wailsApp == nil {
+		return "Error: application not ready"
+	}
+	selection, err := wailsApp.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:                "Choose Save Folder for Received Files",
+		Directory:            a.GetSavePath(),
+		CanChooseDirectories: true,
+	}).PromptForSingleSelection()
 	if err != nil || selection == "" {
 		return "Cancelled"
 	}
@@ -739,9 +824,14 @@ func (a *App) StartReceiver() string {
 		}
 	}
 
-	selection, err := runtime.OpenDirectoryDialog(a.wailsContext(), runtime.OpenDialogOptions{
-		Title: "Select Folder to Save Received Files",
-	})
+	wailsApp := a.wailsApp()
+	if wailsApp == nil {
+		return "Error: application not ready"
+	}
+	selection, err := wailsApp.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:                "Select Folder to Save Received Files",
+		CanChooseDirectories: true,
+	}).PromptForSingleSelection()
 	if err != nil || selection == "" {
 		return "Cancelled"
 	}
@@ -771,9 +861,15 @@ func (a *App) StartSender() string {
 		}
 	}
 
-	selection, err := runtime.OpenMultipleFilesDialog(a.wailsContext(), runtime.OpenDialogOptions{
-		Title: "Select File(s) to Send",
-	})
+	wailsApp := a.wailsApp()
+	if wailsApp == nil {
+		return "Error: application not ready"
+	}
+	selection, err := wailsApp.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:                   "Select File(s) to Send",
+		CanChooseFiles:          true,
+		AllowsMultipleSelection: true,
+	}).PromptForMultipleSelection()
 	if err != nil || len(selection) == 0 {
 		return "Cancelled"
 	}
@@ -1094,7 +1190,7 @@ func (a *App) CheckForUpdate() UpdateInfo {
 		notes = notes[:280] + "…"
 	}
 	info.ReleaseNotes = notes
-	info.UpdateAvailable = release.TagName != "" && release.TagName != a.versionString()
+	info.UpdateAvailable = isNewerVersion(a.versionString(), release.TagName)
 
 	fmt.Printf("🔍 UpdateCheck: current=%s latest=%s available=%v\n",
 		a.versionString(), release.TagName, info.UpdateAvailable)
