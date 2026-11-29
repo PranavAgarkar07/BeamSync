@@ -76,7 +76,7 @@
   let senderUrl = "";
   let senderFiles = []; // [{name, sizeBytes}] — populated from sender_files event
   let transferHistory = [];
-  let appVersion = 'v2.5.0';
+  let appVersion = 'v3.0.0';
   let sessionLog = [];
   let transferStats = {
     startedAt: new Date().toISOString(),
@@ -510,7 +510,7 @@
 
     OnFileDrop((_x, _y, filePaths) => {
       handleNativeDrop(filePaths);
-    }, false);
+    });
   });
 
   onDestroy(() => {
@@ -901,6 +901,7 @@
 
 <div
   class="app-dropzone"
+  data-file-drop-target
   on:dragenter={handleDragEnter}
   on:dragover={handleDragOver}
   on:drop={handleDrop}

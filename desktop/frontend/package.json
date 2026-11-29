@@ -26,6 +26,7 @@
     "svelte-check": "^3.0.0"
   },
   "dependencies": {
+    "@wailsio/runtime": "3.0.0",
     "qrcode": "^1.5.4"
   }
 }
