@@ -1,15 +1,15 @@
 {
 	"fixed": {
-		"file_version": "{{.Info.ProductVersion}}"
+		"file_version": "3.0.0"
 	},
 	"info": {
-		"0000": {
-			"ProductVersion": "{{.Info.ProductVersion}}",
-			"CompanyName": "{{.Info.CompanyName}}",
-			"FileDescription": "{{.Info.ProductName}}",
-			"LegalCopyright": "{{.Info.Copyright}}",
-			"ProductName": "{{.Info.ProductName}}",
-			"Comments": "{{.Info.Comments}}"
+		"0409": {
+			"ProductVersion": "3.0.0",
+			"CompanyName": "Pranav Agarkar",
+			"FileDescription": "Fast LAN file transfer between desktop and mobile",
+			"LegalCopyright": "Copyright © 2025 Pranav Agarkar",
+			"ProductName": "BeamSync",
+			"Comments": "Fast LAN file transfer between desktop and mobile"
 		}
 	}
 }

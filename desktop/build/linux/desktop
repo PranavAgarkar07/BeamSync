@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Name=BeamSync
+Comment=Fast LAN file transfer between desktop and mobile
+# The Exec line includes %u to pass the URL to the application
+Exec=/usr/local/bin/BeamSync %u
+Terminal=false
+Type=Application
+Icon=BeamSync
+Categories=Utility;
+StartupWMClass=BeamSync
+
+ 

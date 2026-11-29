@@ -2,3 +2,7 @@ build/bin
 node_modules
 frontend/dist/*
 !frontend/dist/.gitkeep
+
+# Wails v3 build outputs and task cache
+bin
+.task
